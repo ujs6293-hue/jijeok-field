@@ -387,7 +387,7 @@ button,select,input,label.btn{font:inherit;color:inherit}
 <div class="dropzone" id="dropzone" hidden><div>여기에 놓으면 불러옵니다<small>사진(JPG·PNG) · 경계 데이터(DXF·SHP·zip) · 정사영상(TIF·월드파일)</small></div></div>
 
 <script src="https://cdn.jsdelivr.net/npm/proj4@2.9.2/dist/proj4.js"></script>
-<script src="https://cdn.jsdelivr.net/npm/jszip@3.10.1/dist/jszip.min.js"></script>
+<script src="vendor/jszip.min.js" integrity="sha384-+mbV2IY1Zk/X1p/nWllGySJSUN8uMs+gUAN10Or95UBH0fpj6GfKgPmgC5EXieXG"></script>
 <script src="https://cdn.jsdelivr.net/npm/pptxgenjs@3.12.0/dist/pptxgen.bundle.js"></script>
 <script>
 (() => {
@@ -756,7 +756,7 @@ const DB={db:null,
 let saveT=null;
 function save(){ clearTimeout(saveT); saveT=setTimeout(()=>{
   const snap=JSON.stringify({project:state.project, photos:state.photos, active:state.active},(k,v)=>k.startsWith('_')?undefined:v);
-  DB.put('kv','state',snap);
+  DB.put('kv','state',snap).then(r=>{ if(r===null){ if(!save.warned){ save.warned=true; toast(DB.db?'이 기기에 저장하지 못했습니다(저장 공간 부족 등). ‘파일로 저장’으로 작업을 보관하세요.':'이 브라우저는 저장이 막혀 있습니다(사생활 보호 모드 등). ‘파일로 저장’으로 작업을 보관하세요.'); } } else save.warned=false; });
 },400); }
 
 /* ---------- UI 공통 ---------- */
