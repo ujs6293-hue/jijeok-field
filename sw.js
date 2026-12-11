@@ -1,6 +1,6 @@
 // 지적확정측량 현장지원 - 오프라인 사용을 위한 서비스 워커
 // 앱 파일을 고치면 아래 버전을 올려야 사용자 기기에 새 파일이 반영됩니다.
-const CACHE = 'jijeok-field-2026.12.11';
+const CACHE = 'jijeok-field-2026.12.11b';
 
 const SHELL = [
   './',
@@ -13,8 +13,8 @@ const SHELL = [
 ];
 
 const LIBS = [
-  'https://cdn.jsdelivr.net/npm/proj4@2.9.2/dist/proj4.js',
-  'https://cdn.jsdelivr.net/npm/pptxgenjs@3.12.0/dist/pptxgen.bundle.js',
+  './vendor/proj4.js',
+  './vendor/pptxgen.bundle.js',
   'https://cdn.jsdelivr.net/npm/geotiff@2.1.3/dist-browser/geotiff.js'
 ];
 
