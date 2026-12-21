@@ -238,7 +238,7 @@ button,select,input,label.btn{font:inherit;color:inherit}
           <div class="info">
             <div class="row"><span class="no" id="selNo">1</span><span id="selPill"></span></div>
             <div class="coord" id="selCoord"></div>
-            <div class="row"><button class="btn sm primary" type="button" id="selEdit">경계선·라벨</button><button class="btn sm" type="button" id="selLoc">위치 지정</button></div>
+            <div class="row"><button class="btn sm primary" type="button" id="selEdit">경계선·라벨</button><button class="btn sm" type="button" id="selLoc">위치 지정</button><button class="btn sm" type="button" id="selMap">지도 보기</button></div>
           </div>
         </div>
         <div class="fabs">
@@ -334,6 +334,17 @@ button,select,input,label.btn{font:inherit;color:inherit}
   <div class="sheet" role="alertdialog" aria-labelledby="cfText">
     <p id="cfText" style="margin:0;font-size:15px"></p>
     <div class="row" style="justify-content:flex-end"><button class="btn" type="button" id="cfNo">취소</button><button class="btn primary" type="button" id="cfYes">확인</button></div>
+  </div>
+</div>
+
+<div class="modal" id="noLocModal" hidden>
+  <div class="sheet" role="alertdialog" aria-labelledby="nlTitle" aria-describedby="nlText">
+    <h2 style="font-size:16px;margin:0" id="nlTitle"></h2>
+    <p id="nlText" style="margin:0;font-size:14px;white-space:pre-line"></p>
+    <div class="row">
+      <span class="btn primary filebtn">원본 파일로 다시 선택<input type="file" data-kind="relocate" multiple aria-label="위치정보가 있는 원본 사진 파일 선택"></span>
+      <button class="btn" type="button" id="nlMap">지도에서 직접 지정</button><button class="btn" type="button" id="nlClose">닫기</button>
+    </div>
   </div>
 </div>
 
@@ -530,9 +541,13 @@ function nearby(p, r=60){
   }
   return out.slice(0,10).map(x=>({jibun:x.f.jibun, jimok:x.f.jimok, inside:parcelIn(x.f), f:x.f}));
 }
+function outOf(p,b,m){ return p[0]<b[0]-m||p[0]>b[2]+m||p[1]<b[1]-m||p[1]>b[3]+m; }
+// 예시 경계는 가상 좌표이므로, 실제 사진이 그 밖에 있으면 화면 맞춤·범위 판정에서 예시를 뺍니다.
+function sampleOff(){ return !!(state.project.isSample && cache.bounds && state.photos.some(p=>!p.sample && p.ll && p.loc && outOf(p.loc,cache.bounds,2000))); }
 function dataBounds(withPhotos){
-  let b = cache.bounds ? cache.bounds.slice() : (state.project.ortho ? state.project.ortho.bbox.slice() : null);
-  if(withPhotos) for(const ph of state.photos){ const p=ph.loc; if(!p) continue;
+  const off=sampleOff();
+  let b = cache.bounds && !off ? cache.bounds.slice() : (state.project.ortho ? state.project.ortho.bbox.slice() : null);
+  if(withPhotos) for(const ph of state.photos){ const p=ph.loc; if(!p || (off && ph.sample)) continue;
     if(b && (p[0]<b[0]-2000||p[0]>b[2]+2000||p[1]<b[1]-2000||p[1]>b[3]+2000)) continue;
     b = b ? [Math.min(b[0],p[0]),Math.min(b[1],p[1]),Math.max(b[2],p[0]),Math.max(b[3],p[1])] : [p[0],p[1],p[0],p[1]]; }
   return b;
@@ -783,22 +798,33 @@ function shortNo(s){ return s.replace('조치','조').replace(' 수정','′'); 
 
 /* ---------- 사진 처리 ---------- */
 function parseExif(buf){
-  try{ const v=new DataView(buf); if(v.getUint16(0)!==0xFFD8) return null; let off=2;
-    while(off<v.byteLength-4){ const m=v.getUint16(off); if((m&0xFF00)!==0xFF00) return null; const len=v.getUint16(off+2);
+  const v=new DataView(buf);
+  try{ if(v.getUint16(0)===0xFFD8){ let off=2;
+    while(off<v.byteLength-4){ const m=v.getUint16(off); if((m&0xFF00)!==0xFF00) break; if(m===0xFFFF){ off++; continue; } const len=v.getUint16(off+2);
       if(m===0xFFE1 && v.getUint32(off+4)===0x45786966) return readTiff(v,off+10);
       if(m===0xFFDA) break; off+=2+len; }
-  }catch(e){} return null;
+    return null; }
+  }catch(e){ return null; }
+  // HEIC·PNG·WebP: 파일 안의 Exif 묶음을 찾아 읽습니다.
+  const b=new Uint8Array(buf);
+  for(let i=0;i+16<b.length;i++){
+    if(!((b[i]===0x49&&b[i+1]===0x49&&b[i+2]===0x2A&&b[i+3]===0)||(b[i]===0x4D&&b[i+1]===0x4D&&b[i+2]===0&&b[i+3]===0x2A))) continue;
+    const pre=String.fromCharCode(...b.subarray(Math.max(0,i-8),i)); if(!/exif/i.test(pre)) continue;
+    try{ return readTiff(v,i); }catch(e){}
+  }
+  return null;
 }
 function readTiff(v,t){
   const le=v.getUint16(t)===0x4949; const u16=o=>v.getUint16(o,le), u32=o=>v.getUint32(o,le);
   const ifd=t+u32(t+4); const n=u16(ifd); let gps=null, ex=null; const out={};
   for(let i=0;i<n;i++){ const e=ifd+2+i*12, tag=u16(e); if(tag===0x8825) gps=t+u32(e+8); if(tag===0x8769) ex=t+u32(e+8); }
-  if(gps){ const gn=u16(gps), r={};
+  // 위치와 촬영시각은 따로 읽어, 한쪽이 깨져 있어도 다른 쪽은 살립니다.
+  if(gps) try{ const gn=u16(gps), r={};
     for(let i=0;i<gn;i++){ const e=gps+2+i*12, tag=u16(e), type=u16(e+2);
       if(tag===1||tag===3) r[tag]=String.fromCharCode(v.getUint8(e+8));
       else if((tag===2||tag===4) && type===5){ const p=t+u32(e+8); const q=k=>{ const d=u32(p+k*8+4); return d? u32(p+k*8)/d : 0; }; r[tag]=q(0)+q(1)/60+q(2)/3600; } }
-    if(r[2] && r[4]){ out.lat=r[2]*(r[1]==='S'?-1:1); out.lon=r[4]*(r[3]==='W'?-1:1); } }
-  if(ex){ const en=u16(ex); for(let i=0;i<en;i++){ const e=ex+2+i*12; if(u16(e)===0x9003){ const p=t+u32(e+8); let s=''; for(let k=0;k<19;k++) s+=String.fromCharCode(v.getUint8(p+k)); out.time=s; } } }
+    if(r[2] && r[4] && r[2]<=90 && r[4]<=180){ out.lat=r[2]*(r[1]==='S'?-1:1); out.lon=r[4]*(r[3]==='W'?-1:1); } }catch(e){}
+  if(ex) try{ const en=u16(ex); for(let i=0;i<en;i++){ const e=ex+2+i*12; if(u16(e)===0x9003){ const p=t+u32(e+8); let s=''; for(let k=0;k<19;k++) s+=String.fromCharCode(v.getUint8(p+k)); out.time=s; } } }catch(e){}
   return out;
 }
 function loadImg(id){
@@ -817,26 +843,70 @@ async function fileToPhoto(file){
   const blob=await new Promise(r=>c.toBlob(r,'image/jpeg',0.88));
   const id='p'+Date.now().toString(36)+Math.random().toString(36).slice(2,6);
   const ll=(ex.lat&&ex.lon)?[ex.lon,ex.lat]:null;
-  const ph={id, w:c.width, h:c.height, ll, loc:ll?llToLocal(ll):null, locSrc:ll?'exif':'', time:ex.time||'', strokes:[], tags:[], role:'normal', pairOf:null, memo:''};
+  const ph={id, w:c.width, h:c.height, ll, loc:ll?llToLocal(ll):null, locSrc:ll?'exif':'', time:ex.time||'', name:file.name||'', strokes:[], tags:[], role:'normal', pairOf:null, memo:''};
   blobs.set(id,blob); await DB.put('blobs',id,blob);
   return ph;
 }
+const isImg=f=>/^image\//.test(f.type)||/\.(jpe?g|png|heic|heif|webp)$/i.test(f.name);
+// 촬영 직후 현재 위치가 아직 안 잡혔으면 잠시 기다립니다.
+async function waitGps(ms){ const end=Date.now()+ms; const ok=()=>gps.pos && Date.now()-gps.t<90000; while(!ok() && gps.watch!=null && Date.now()<end) await new Promise(r=>setTimeout(r,250)); return ok(); }
 async function addFiles(list, openAfter){
-  const files=[...list].filter(f=>/^image\//.test(f.type)||/\.(jpe?g|png|heic|webp)$/i.test(f.name)); if(!files.length) return;
+  const files=[...list].filter(isImg); if(!files.length) return;
   toast(`사진 ${files.length}장 처리 중…`);
-  let last=null, noGps=0;
+  const added=[], bad=[];
   for(const f of files){ try{ const ph=await fileToPhoto(f);
-      if(!ph.loc && openAfter && gps.pos && Date.now()-gps.t<90000){ ph.loc=gps.pos.slice(); ph.ll=gps.ll.slice(); ph.locSrc='gps'; ph.acc=gps.acc; }
-      state.photos.push(ph); last=ph; if(!ph.loc) noGps++; }catch(e){ toast(`${f.name}을(를) 열 수 없습니다. JPG로 찍거나 변환해 주세요.`); } }
-  if(!last) return;
+      if(!ph.loc && openAfter){ if(gps.watch!=null && !gps.pos) toast('현재 위치를 확인하는 중…'); if(await waitGps(8000)){ ph.loc=gps.pos.slice(); ph.ll=gps.ll.slice(); ph.locSrc='gps'; ph.acc=gps.acc; } }
+      state.photos.push(ph); added.push(ph); }catch(e){ bad.push(f.name); } }
+  const badMsg=bad.length?`${bad[0]}${bad.length>1?` 외 ${bad.length-1}장`:''}을(를) 열 수 없습니다. JPG로 찍거나 변환해 주세요.`:'';
+  if(!added.length){ toast(badMsg); return; }
+  const last=added[added.length-1], miss=added.filter(p=>!p.loc);
   state.active=last.id; renderAll(); save();
-  if(noGps) toast(noGps===files.length && files.length===1 ? '사진에 위치정보가 없습니다. 지도에서 촬영 위치를 눌러 지정해 주세요.' : `위치정보 없는 사진 ${noGps}장: 지도에서 위치를 지정해 주세요.`);
-  else toast(`사진 ${files.length}장 추가 · 위치 자동 지정`);
-  if(openAfter){ if(!last.loc){ startSetLoc(last.id, true); } else openEditor(last.id); }
+  const msg=focusPhotos(added);
+  if(badMsg||msg) toast(badMsg||msg); else $('#toast').hidden=true;
+  if(openAfter){ if(!last.loc) startSetLoc(last.id, true); else openEditor(last.id); }
+  else if(miss.length) showNoLoc(miss);
+}
+/* 사진 위치로 지도 이동. 안내 문구를 돌려줍니다. */
+function focusPhotos(list){
+  const ok=list.filter(p=>p.loc); if(!ok.length) return '';
+  const b=dataBounds(false), far=b?ok.filter(p=>outOf(p.loc,b,2000)):[];
+  setView('map');
+  requestAnimationFrame(()=>{ mapResize();
+    if(b && !far.length) mapFit();
+    else { const t=far.length?far:ok; fitBox(t.reduce((a,p)=>[Math.min(a[0],p.loc[0]),Math.min(a[1],p.loc[1]),Math.max(a[2],p.loc[0]),Math.max(a[3],p.loc[1])],[Infinity,Infinity,-Infinity,-Infinity]),200); } });
+  if(far.length){ const p=far[0].loc, d=Math.hypot(Math.max(b[0]-p[0],0,p[0]-b[2]),Math.max(b[1]-p[1],0,p[1]-b[3])); return `사진 위치가 경계 데이터에서 약 ${(d/1000).toFixed(1)}km 떨어져 있습니다. 좌표계를 확인해 주세요.`; }
+  return `사진 ${ok.length}장을 지도에 표시했습니다.`;
+}
+/* 위치정보 없는 사진 안내 */
+let noLocIds=[];
+function showNoLoc(list){
+  noLocIds=list.map(p=>p.id); const ua=navigator.userAgent;
+  $('#nlTitle').textContent=`사진 ${list.length}장에 위치정보가 없습니다`;
+  $('#nlText').textContent = (/Android/i.test(ua) ? '안드로이드 폰은 앨범에서 고른 사진의 위치정보를 지우고 넘기는 경우가 많습니다. ‘원본 파일로 다시 선택’을 누른 뒤 ‘파일(내 파일)’에서 같은 사진을 고르면 위치가 채워질 수 있습니다.'
+    : /iPhone|iPad|iPod/i.test(ua)||(navigator.platform==='MacIntel'&&navigator.maxTouchPoints>1) ? '아이폰·아이패드는 사진 선택 화면의 ‘옵션’에서 ‘위치’를 켜야 위치정보가 함께 넘어옵니다. 켠 뒤 같은 사진을 다시 골라 주세요.'
+    : '카카오톡 등 메신저로 받은 사진은 위치정보가 지워져 있을 수 있습니다. 휴대폰에서 케이블 등으로 옮긴 원본 파일을 골라 주세요.')
+    + '\n원본에도 없으면(카메라 위치 태그 꺼짐) 지도에서 직접 지정해 주세요.';
+  $('#noLocModal').hidden=false;
+}
+$('#nlClose').onclick=()=>{ $('#noLocModal').hidden=true; };
+$('#nlMap').onclick=()=>{ $('#noLocModal').hidden=true; const p=state.photos.find(x=>noLocIds.includes(x.id)&&!x.loc); if(p) startSetLoc(p.id,false); };
+/* 원본을 다시 고르면 촬영시각·파일이름이 같은 사진에 위치만 채웁니다. */
+async function relocate(list){
+  $('#noLocModal').hidden=true; const files=[...list].filter(isImg); if(!files.length){ toast('사진 파일이 아닙니다.'); return; }
+  const done=[], rest=[]; let none=0;
+  for(const f of files){ const ex=parseExif(await f.arrayBuffer())||{}; if(!(ex.lat&&ex.lon)){ none++; continue; }
+    const cand=state.photos.filter(p=>!p.loc&&!p.sample); const same=ex.time?cand.filter(p=>p.time===ex.time):[];
+    const ph=same.find(p=>p.name===f.name)||same[0]||cand.find(p=>p.name&&p.name===f.name&&(!p.time||!ex.time));
+    if(!ph){ rest.push(f); continue; }
+    ph.ll=[ex.lon,ex.lat]; ph.loc=llToLocal(ph.ll); ph.locSrc='exif'; if(!ph.time) ph.time=ex.time||''; done.push(ph); }
+  if(done.length){ state.active=done[done.length-1].id; renderAll(); save(); toast(focusPhotos(done)); }
+  if(rest.length) await addFiles(rest,false);
+  if(none) toast(`고른 사진 ${none}장은 원본에도 위치정보가 없습니다. 지도에서 직접 지정해 주세요.`);
 }
 document.addEventListener('change',async e=>{ const t=e.target; if(!t.matches||!t.matches('input[type=file][data-kind]')) return; const files=[...t.files]; t.value=''; if(!files.length) return;
   if(t.dataset.kind==='cam') addFiles(files,true);
   else if(t.dataset.kind==='album') addFiles(files,false);
+  else if(t.dataset.kind==='relocate') relocate(files);
   else if(t.dataset.kind==='ortho'){ try{ await loadOrtho(files); }catch(err){ toast('항공사진을 읽지 못했습니다: '+(err&&err.message||'형식 오류')); } }
   else { try{ await loadDataFiles(files); }catch(err){ toast('파일을 읽지 못했습니다: '+(err&&err.message||'형식 오류')); } } });
 
@@ -915,7 +985,8 @@ const map={cv:$('#map'), ctx:$('#map').getContext('2d'), v:{cx:0,cy:0,s:1}, W:0,
 const w2s=p=>[map.W/2+(p[0]-map.v.cx)*map.v.s, map.H/2-(p[1]-map.v.cy)*map.v.s];
 function s2w(x,y,v=map.v){ return [v.cx+(x-map.W/2)/v.s, v.cy-(y-map.H/2)/v.s]; }
 function mapResize(){ const r=map.cv.getBoundingClientRect(); if(!r.width) return; const first=!map.W; map.dpr=devicePixelRatio||1; map.W=r.width; map.H=r.height; map.cv.width=Math.round(r.width*map.dpr); map.cv.height=Math.round(r.height*map.dpr); if(first||map.pendingFit){ map.pendingFit=false; mapFit(); } else mapDraw(); }
-function mapFit(){ if(!map.W){ map.pendingFit=true; return; } const b=dataBounds(true); if(!b){ mapDraw(); return; } const pad=56; const w=Math.max(b[2]-b[0],20), h=Math.max(b[3]-b[1],20);
+function mapFit(){ if(!map.W){ map.pendingFit=true; return; } const b=dataBounds(true); if(!b){ mapDraw(); return; } fitBox(b,20); }
+function fitBox(b,min){ if(!map.W) return; const pad=56; const w=Math.max(b[2]-b[0],min), h=Math.max(b[3]-b[1],min);
   const sc=Math.min((map.W-pad*2)/w,(map.H-pad*2)/h); if(!Number.isFinite(sc)||sc<=0||!b.every(Number.isFinite)){ mapDraw(); return; }
   map.v.s=sc; map.v.cx=(b[0]+b[2])/2; map.v.cy=(b[1]+b[3])/2; mapDraw(); }
 function req(){ if(map.raf) return; map.raf=requestAnimationFrame(()=>{ map.raf=0; mapDraw(); }); }
@@ -952,6 +1023,9 @@ function mapDraw(){
     c.beginPath(); c.arc(x,y,3,0,Math.PI*2); c.fillStyle=act?tok('--accent'):'#111'; c.fill();
     map.hits.push({id:p.id, x0:bx-4, y0:by-4, x1:bx+tw+4, y1:y+6});
   }
+  // 배경이 비어 보일 때 안내
+  if(!onO && !vwOn() && map.hits.length && !feats.some(vis)){ c.fillStyle=tok('--muted'); c.font=`600 12px ${FONT}`; c.textAlign='center'; c.textBaseline='top';
+    c.fillText('이 위치에는 경계 데이터가 없습니다.',W/2,64); c.fillText('‘경계 데이터’에서 브이월드 인증키를 넣으면 항공사진이 보입니다.',W/2,82); }
   // 축척
   if(feats.length || state.photos.some(p=>p.loc) || state.project.ortho){
     const target=110/s; const nice=[1,2,5,10,20,25,50,100,200,250,500,1000,2000,5000,10000]; const L=nice.find(n=>n>=target*0.6)||10000; const px=L*s;
@@ -983,7 +1057,7 @@ function locPill(ph){
   if(!ph.loc) return '<span class="pill warn">위치 없음</span>';
   const b=dataBounds(false); const far = b && (ph.loc[0]<b[0]-3000||ph.loc[0]>b[2]+3000||ph.loc[1]<b[1]-3000||ph.loc[1]>b[3]+3000);
   if(far) return '<span class="pill warn">데이터 범위 밖</span>';
-  const ind=inDistrict(ph.loc); const where = ind===null?'':(ind?' · 지구 내':' · 지구 외');
+  const ind=sampleOff()&&!ph.sample?null:inDistrict(ph.loc); const where = ind===null?'':(ind?' · 지구 내':' · 지구 외');
   return `<span class="pill ok">${srcName(ph)}${where}</span>`;
 }
 function srcName(ph){ return ph.locSrc==='exif'?'사진 GPS':ph.locSrc==='gps'?`현재 위치${ph.acc?' ±'+Math.round(ph.acc)+'m':''}`:'지도 지정'; }
@@ -999,7 +1073,7 @@ function renderHeader(){
 function renderSelCard(){
   const ph=getPhoto(state.active); const card=$('#selCard');
   if(!ph || state.mapMode==='setloc'){ card.hidden=true; return; }
-  card.hidden=false; $('#selNo').textContent=numbering().get(ph.id)||''; $('#selPill').innerHTML=locPill(ph); $('#selCoord').textContent=coordText(ph);
+  card.hidden=false; $('#selNo').textContent=numbering().get(ph.id)||''; $('#selPill').innerHTML=locPill(ph); $('#selCoord').textContent=coordText(ph); $('#selMap').disabled=!ph.loc;
   drawThumb($('#selThumb'),ph);
 }
 function renderPhotos(){
@@ -1017,7 +1091,7 @@ function renderPhotos(){
         <div class="row"><select data-k="role" aria-label="사진 구분"><option value="normal" ${p.role==='normal'?'selected':''}>현지사진</option><option value="before" ${p.role==='before'?'selected':''}>조치 당초</option><option value="after" ${p.role==='after'?'selected':''}>조치 수정</option></select>${pairSel}</div>
         <input data-k="memo" value="${esc(p.memo||'')}" placeholder="메모 (예: 경계결정 부적합 → 재시공)" aria-label="메모">
       </div>
-      <div class="pbtns"><button class="btn sm primary" data-k="open">경계선·라벨</button><button class="btn sm" data-k="loc">위치 지정</button><button class="btn sm" data-k="up" ${i===0?'disabled':''} aria-label="앞으로">↑</button><button class="btn sm" data-k="down" ${i===state.photos.length-1?'disabled':''} aria-label="뒤로">↓</button><button class="btn sm danger" data-k="del">삭제</button></div>
+      <div class="pbtns"><button class="btn sm primary" data-k="open">경계선·라벨</button><button class="btn sm" data-k="loc">위치 지정</button><button class="btn sm" data-k="map" ${p.loc?'':'disabled'}>지도 보기</button><button class="btn sm" data-k="up" ${i===0?'disabled':''} aria-label="앞으로">↑</button><button class="btn sm" data-k="down" ${i===state.photos.length-1?'disabled':''} aria-label="뒤로">↓</button><button class="btn sm danger" data-k="del">삭제</button></div>
     </article>`; }).join('');
   list.querySelectorAll('.pcard').forEach(el=>drawThumb(el.querySelector('canvas'), getPhoto(el.dataset.id)));
 }
@@ -1026,6 +1100,7 @@ $('#photoList').addEventListener('click',async e=>{
   const k=b&&b.dataset.k;
   if(k==='open') return openEditor(id);
   if(k==='loc') return startSetLoc(id,false);
+  if(k==='map'){ state.active=id; renderAll(); toast(focusPhotos([ph])); return; }
   if(k==='up'||k==='down'){ const i=state.photos.indexOf(ph), j=k==='up'?i-1:i+1; if(j<0||j>=state.photos.length) return; state.photos.splice(i,1); state.photos.splice(j,0,ph); renderAll(); save(); return; }
   if(k==='del'){ if(!await ask(`사진 ${numbering().get(id)}을(를) 삭제할까요? 표시한 경계선과 라벨도 함께 지워집니다.`,'삭제')) return;
     state.photos=state.photos.filter(p=>p!==ph); state.photos.forEach(p=>{ if(p.pairOf===id) p.pairOf=null; }); blobs.delete(id); imgs.delete(id); DB.del('blobs',id); if(state.active===id) state.active=null; renderAll(); save(); return; }
@@ -1449,6 +1524,7 @@ $('#btnReset').onclick=async()=>{ if(!await ask('경계 데이터와 사진, 표
   state.photos=[]; state.active=null; Object.assign(state.project,{name:'',date:'',inspector:'',source:'',kind:'',features:[],texts:[],fields:[],layers:[],isSample:false,crs:'5186',crsGuessed:true,swapped:false,districtLayer:'__auto'});
   state.project.ortho=null; orthoImg=null; derive(); mapFit(); renderAll(); save(); toast('새 작업을 시작합니다.'); };
 $('#selEdit').onclick=()=>state.active&&openEditor(state.active);
+$('#selMap').onclick=()=>{ const p=getPhoto(state.active); if(p&&p.loc) toast(focusPhotos([p])); };
 $('#selLoc').onclick=()=>state.active&&startSetLoc(state.active,false);
 
 /* ---------- 예시 데이터 ---------- */

@@ -1,6 +1,6 @@
 // 지적확정측량 현장지원 - 오프라인 사용을 위한 서비스 워커
 // 앱 파일을 고치면 아래 버전을 올려야 사용자 기기에 새 파일이 반영됩니다.
-const CACHE = 'jijeok-field-2026.12.11b';
+const CACHE = 'jijeok-field-2026.12.22';
 
 const SHELL = [
   './',
