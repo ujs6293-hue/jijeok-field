@@ -250,7 +250,7 @@ button,select,input,label.btn{font:inherit;color:inherit}
 
     <section class="view" id="v-photos" aria-label="현장사진">
       <div class="panel gut">
-        <div class="phead"><h2>현장사진</h2><div class="row"><span class="btn sm filebtn">앨범에서<input type="file" data-kind="album" accept="image/*" multiple aria-label="앨범에서 사진 선택"></span><span class="btn sm primary filebtn">사진 촬영<input type="file" data-kind="cam" accept="image/*" capture="environment" aria-label="사진 촬영"></span></div></div>
+        <div class="phead"><h2>현장사진</h2><div class="row"><span class="btn sm filebtn">앨범에서<input type="file" data-kind="album" accept="image/*" multiple aria-label="앨범에서 사진 선택"></span><span class="btn sm primary filebtn">사진 촬영<input type="file" data-kind="cam" accept="image/*" capture="environment" aria-label="사진 촬영"></span><button class="btn sm danger" type="button" id="btnBulk">일괄 삭제</button></div></div>
         <p class="muted" style="margin:0">PC에서는 사진·도면 파일을 화면에 끌어다 놓거나 붙여넣기(Ctrl+V)로도 불러올 수 있습니다. 번호 순서가 보고서 붙임 사진 순서입니다. 재시공 전후 사진은 ‘당초·수정’으로 지정해 짝을 지으세요.</p>
         <div class="list" id="photoList"></div>
       </div>
@@ -334,6 +334,17 @@ button,select,input,label.btn{font:inherit;color:inherit}
   <div class="sheet" role="alertdialog" aria-labelledby="cfText">
     <p id="cfText" style="margin:0;font-size:15px"></p>
     <div class="row" style="justify-content:flex-end"><button class="btn" type="button" id="cfNo">취소</button><button class="btn primary" type="button" id="cfYes">확인</button></div>
+  </div>
+</div>
+
+<div class="modal" id="bulkModal" hidden>
+  <div class="sheet" role="alertdialog" aria-labelledby="bkTitle" aria-describedby="bkText">
+    <h2 style="font-size:16px;margin:0" id="bkTitle">올린 자료 일괄 삭제</h2>
+    <label class="opt"><input type="checkbox" id="bkPhotos"> <span id="bkPhotosT"></span></label>
+    <label class="opt"><input type="checkbox" id="bkData"> <span id="bkDataT"></span></label>
+    <label class="opt"><input type="checkbox" id="bkOrtho"> <span id="bkOrthoT"></span></label>
+    <p id="bkText" class="muted" style="margin:0">선택한 자료를 이 앱에서 지웁니다. 되돌릴 수 없습니다. 휴대폰·PC에 있는 원본 파일은 지워지지 않습니다.</p>
+    <div class="row" style="justify-content:flex-end"><button class="btn" type="button" id="bkNo">취소</button><button class="btn danger" type="button" id="bkYes">선택한 자료 삭제</button></div>
   </div>
 </div>
 
@@ -1519,6 +1530,24 @@ $('#rpWho').addEventListener('input',e=>{ state.project.inspector=e.target.value
 $('#opMap').onchange=e=>{ state.project.opt.map=e.target.checked; save(); };
 $('#opPairs').onchange=e=>{ state.project.opt.pairs=e.target.checked; save(); };
 $('#opPer').onchange=e=>{ state.project.opt.per=+e.target.value; save(); };
+/* 올린 자료 일괄 삭제 */
+function bulkSync(){ $('#bkYes').disabled=!['#bkPhotos','#bkData','#bkOrtho'].some(q=>$(q).checked); }
+$('#btnBulk').onclick=()=>{ const P=state.project, n=state.photos.length, sm=state.photos.filter(p=>p.sample).length;
+  const row=(q,has,t)=>{ $(q).checked=has; $(q).disabled=!has; $(q+'T').textContent=t; };
+  row('#bkPhotos',!!n,n?`현장사진 ${n}장${sm?` (예시 ${sm}장 포함)`:''}과 표시한 경계선·라벨·메모`:'현장사진 없음');
+  row('#bkData',!!P.source,P.source?`경계 데이터: ${P.source}${P.isSample?' (예시)':''}`:'경계 데이터 없음');
+  row('#bkOrtho',!!P.ortho,P.ortho?`항공사진 파일: ${P.ortho.name||''}`:'항공사진 파일 없음');
+  bulkSync(); $('#bulkModal').hidden=false; };
+for(const q of ['#bkPhotos','#bkData','#bkOrtho']) $(q).onchange=bulkSync;
+$('#bkNo').onclick=()=>{ $('#bulkModal').hidden=true; };
+$('#bkYes').onclick=async()=>{ const dp=$('#bkPhotos').checked, dd=$('#bkData').checked, dor=$('#bkOrtho').checked, P=state.project; $('#bulkModal').hidden=true; endSetLoc();
+  const done=[];
+  if(dp){ const ids=state.photos.map(p=>p.id); state.photos=[]; state.active=null; noLocIds=[]; for(const id of ids){ blobs.delete(id); imgs.delete(id); await DB.del('blobs',id); } done.push(`사진 ${ids.length}장`); }
+  if(dd){ if(P.isSample) P.name='';
+    Object.assign(P,{source:'',kind:'',features:[],texts:[],fields:[],fieldJibun:'',fieldJimok:'',layers:[],counts:{},isSample:false,crs:'5186',crsGuessed:true,swapped:false,districtLayer:'__auto'});
+    for(const ph of state.photos) if(ph.ll) ph.loc=llToLocal(ph.ll); done.push('경계 데이터'); }
+  if(dor){ P.ortho=null; orthoImg=null; await DB.del('blobs','__ortho'); renderOrtho(); done.push('항공사진 파일'); }
+  derive(); renderDataSheet(); renderAll(); mapFit(); save(); toast(`삭제했습니다: ${done.join(', ')}`); };
 $('#btnReset').onclick=async()=>{ if(!await ask('경계 데이터와 사진, 표시한 내용을 이 기기에서 모두 지웁니다. 되돌릴 수 없습니다.','모두 삭제')) return;
   await DB.clear('blobs'); await DB.del('kv','state'); blobs.clear(); imgs.clear();
   state.photos=[]; state.active=null; Object.assign(state.project,{name:'',date:'',inspector:'',source:'',kind:'',features:[],texts:[],fields:[],layers:[],isSample:false,crs:'5186',crsGuessed:true,swapped:false,districtLayer:'__auto'});
